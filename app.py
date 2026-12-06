@@ -795,5 +795,71 @@ async def open_saved():
     return {"message": open_saved_folder()}
 
 
+# ── ローカルツール（WSL の serve.py、8888 番）への中継 ──
+# 写真の台帳・似た写真・「いまいち」の記録はローカルツールにあるので、評価中の写真のパスを渡して使う。
+# 画面からローカルツールを直接呼ぶと別のポート（別のオリジン）になるので、このサーバーが中継する。
+LOCAL_TOOLS = os.environ.get("LOCAL_TOOLS_URL", "http://127.0.0.1:8888")   # localhost だと IPv6 を先に試して1回21秒待たされた
+
+
+def _lt(method: str, path: str, **kw):
+    try:
+        r = requests.request(method, LOCAL_TOOLS + path, timeout=kw.pop("timeout", 30), **kw)
+    except requests.RequestException as e:
+        return None, f"ローカルツール（{LOCAL_TOOLS}）に届きませんでした: {type(e).__name__}"
+    if r.headers.get("content-type", "").startswith("application/json"):
+        d = r.json()
+        return (d, None) if r.ok else (None, d.get("error") or f"ローカルツールが {r.status_code} を返しました")
+    return (r, None) if r.ok else (None, f"ローカルツールが {r.status_code} を返しました")
+
+
+def _photo_id(path: str):
+    d, err = _lt("GET", "/api/photos/by-path", params={"path": path})
+    return (d["id"], None) if d else (None, err)
+
+
+@app.get("/api/lt/photo")
+async def lt_photo(path: str):
+    """評価中の写真の写真 ID（投稿ページ・似た写真・いまいちに使う）"""
+    pid, err = await asyncio.get_running_loop().run_in_executor(None, _photo_id, path)
+    return {"id": pid} if pid else JSONResponse({"error": err}, status_code=404)
+
+
+@app.post("/api/lt/similar")
+async def lt_similar(request: Request):
+    data = await request.json()
+    def work():
+        pid = data.get("id")
+        if not pid:
+            pid, err = _photo_id(data.get("path", ""))
+            if not pid:
+                return None, err
+        return _lt("POST", "/api/photos/similar", json={"id": pid, "k": int(data.get("k", 12))}, timeout=60)
+    d, err = await asyncio.get_running_loop().run_in_executor(None, work)
+    return d if d else JSONResponse({"error": err}, status_code=502)
+
+
+@app.get("/api/lt/thumb")
+async def lt_thumb(id: str, s: int = 360):
+    r, err = await asyncio.get_running_loop().run_in_executor(None, lambda: _lt("GET", "/api/photos/thumb", params={"id": id, "s": s}))
+    if err:
+        return JSONResponse({"error": err}, status_code=502)
+    return Response(content=r.content, media_type=r.headers.get("content-type", "image/jpeg"), headers={"Cache-Control": "max-age=3600"})
+
+
+@app.post("/api/lt/rate")
+async def lt_rate(request: Request):
+    """いまいち（rating -1）。ローカルツールの評価の記録（次の好みのモデル作りに使う）に入る"""
+    data = await request.json()
+    def work():
+        pid = data.get("id")
+        if not pid:
+            pid, err = _photo_id(data.get("path", ""))
+            if not pid:
+                return None, err
+        return _lt("POST", "/api/photos/rate", json={"id": pid, "rating": data.get("rating", -1), "model": "biteki"})
+    d, err = await asyncio.get_running_loop().run_in_executor(None, work)
+    return d if d else JSONResponse({"error": err}, status_code=502)
+
+
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=7860, log_level="info")

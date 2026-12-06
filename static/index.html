@@ -220,7 +220,7 @@ body {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  overflow: hidden;
+  overflow-x: hidden; overflow-y: auto;   /* 似た写真の列を出すと縦に長くなる */
 }
 
 .sbox {
@@ -344,6 +344,19 @@ body {
   transition: background .12s, border-color .12s, color .12s;
 }
 .btn-sub:hover { background: var(--s3); border-color: var(--border2); color: var(--text); }
+
+/* 写真の台帳につなぐ操作（ローカルツール経由）: 投稿ページへ・いまいち・似た写真 */
+.lt-row { display: grid; grid-template-columns: 1fr; gap: 6px; }
+.lt-row .btn-sub.on { background: rgba(244,67,54,.18); border-color: var(--red); color: var(--text); }
+#sim { margin-top: 10px; display: none; }
+#sim.show { display: block; }
+#sim-note { font-size: 11px; color: var(--dim2); margin-bottom: 6px; line-height: 1.5; }
+#sim-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; max-height: 260px; overflow-y: auto; }
+#sim-list button { padding: 0; border: 2px solid transparent; background: var(--s2); cursor: pointer; aspect-ratio: 1; overflow: hidden; }
+#sim-list button img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#sim-list button.cur { border-color: var(--accent); }
+#sim-list button.base { position: relative; }
+#sim-list button.base::after { content: '元'; position: absolute; left: 2px; top: 2px; font-size: 10px; padding: 0 4px; background: rgba(0,0,0,.7); color: #fff; }
 
 /* Path */
 .sbox-path {
@@ -469,6 +482,10 @@ body.show-nav #nav-toggle { color: var(--text); border-color: var(--dim2); }
   #save-btn { padding: 16px; font-size: 16px; }
   .sub-row { margin: 0; }
   .btn-sub { height: 100%; font-size: 13px; }
+  .lt-row { grid-template-columns: 1fr 1fr 1fr; }
+  .lt-row .btn-sub { padding: 12px 2px; font-size: 14px; }
+  #sim-list { display: flex; overflow-x: auto; max-height: none; gap: 6px; }
+  #sim-list button { flex: 0 0 72px; height: 72px; }
 
   #statusbar { height: auto; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); }
 }
@@ -551,6 +568,15 @@ body.show-nav #nav-toggle { color: var(--text); border-color: var(--dim2); }
         <button class="btn-sub" id="lr-btn">Lightroomで開く <span class="kl">L</span></button>
         <button class="btn-sub" id="saved-btn">保存先を開く <span class="kl">O</span></button>
       </div>
+    </div>
+
+    <div class="sbox lt-box">
+      <div class="lt-row">
+        <button class="btn-sub" id="post-btn" title="ローカルツールの投稿ページで、写真サイトの写真と照合してから投稿します">投稿ページへ <span class="kl">P</span></button>
+        <button class="btn-sub" id="meh-btn" title="次の好みのモデル作りに使います">いまいち <span class="kl">X</span></button>
+        <button class="btn-sub" id="sim-btn">似た写真 <span class="kl">K</span></button>
+      </div>
+      <div id="sim"><div id="sim-note"></div><div id="sim-list"></div></div>
     </div>
 
     <div class="sbox-path">
@@ -679,8 +705,10 @@ function clearScore() {
 }
 
 // ── Image display ─────────────────────────────────────────────────────────
-function showImage(path, score, status, quick) {
+function showImage(path, score, status, quick, fromSim) {
   currentPath = path;
+  if (!fromSim) clearSim();
+  metaFor(path);
 
   img.classList.remove('loaded');
   overlay.classList.add('show');
@@ -936,6 +964,94 @@ pathText.addEventListener('click', () => {
   if (currentPath) post('/api/reveal', { path: currentPath });
 });
 
+// ── 写真の台帳につなぐ操作（ローカルツール経由） ─────────────────────────
+// 投稿ページはローカルツールのページなので、開いている住所に合わせてローカルツールの住所を決める
+// （この PC: localhost:8888 / Tailscale の IP: 8899 → 8898 / Tailscale の名前の https: 8444 → 443）
+const LT = (() => {
+  const h = location.hostname, p = location.port;
+  if (h === 'localhost' || h === '127.0.0.1') return 'http://localhost:8888';
+  if (p === '8899') return `http://${h}:8898`;
+  if (location.protocol === 'https:') return `https://${h}`;
+  return `http://${h}:8888`;
+})();
+const ids = {};            // パス → 写真 ID（台帳に無ければ false）
+const meh = new Set();     // いまいちにした写真 ID（この画面を開いているあいだ）
+async function idOf(path) {
+  if (path in ids) return ids[path];
+  const r = await fetch('/api/lt/photo?path=' + encodeURIComponent(path));
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || r.status);
+  return ids[path] = d.id;
+}
+function metaFor(path) {   // いまいちの印を、表示中の写真に合わせる
+  const id = ids[path];
+  $('meh-btn').classList.toggle('on', !!(id && meh.has(id)));
+}
+
+$('post-btn').addEventListener('click', async () => {
+  if (!currentPath) { setStatus('投稿する写真がありません'); return; }
+  const w = window.open('', '_blank');   // 押した瞬間に窓を開く（待ってから開くとスマホで止められる）
+  try {
+    const id = await idOf(currentPath);
+    const url = `${LT}/tomopi-upload.html?photo=${encodeURIComponent(id)}`;
+    if (w) w.location = url; else location.href = url;
+    setStatus('投稿ページを開きました。写真サイトの写真と照合してから投稿できます');
+  } catch (e) {
+    if (w) w.close();
+    setStatus('投稿ページを開けませんでした: ' + e.message);
+  }
+});
+
+$('meh-btn').addEventListener('click', async () => {
+  if (!currentPath) { setStatus('印を付ける写真がありません'); return; }
+  try {
+    const id = await idOf(currentPath), on = !meh.has(id);
+    const r = await fetch('/api/lt/rate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, rating: on ? -1 : 0 }) });
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || r.status);
+    if (on) meh.add(id); else meh.delete(id);
+    metaFor(currentPath);
+    setStatus(on ? 'いまいちに入れました（次の好みのモデル作りに使います）' : 'いまいちを取り消しました');
+  } catch (e) { setStatus('いまいちを付けられませんでした: ' + e.message); }
+});
+
+// 似た写真: 押すとその写真に切り替わり、保存・投稿ページへ・いまいちもその写真に効く。先頭の「元」で戻る
+let simBase = null;
+function clearSim() { simBase = null; $('sim').classList.remove('show'); $('sim-list').replaceChildren(); }
+function simButton(x, isBase) {
+  const b = document.createElement('button');
+  b.className = (isBase ? 'base ' : '') + (x.path === currentPath ? 'cur' : '');
+  b.title = (x.date || '').slice(0, 10) + (x.aes ? `  ${x.aes.toFixed(2)}` : '');
+  const im = new Image(); im.loading = 'lazy'; im.alt = ''; im.src = '/api/lt/thumb?id=' + encodeURIComponent(x.id) + '&s=240';
+  b.append(im);
+  b.addEventListener('click', () => {
+    ids[x.path] = x.id;
+    // 台帳の点数（aes）は一般の美的モデル（LAION）のもの。好みのモデルで評価しているときは出さない
+    const sc = isBase ? simBase.score : (modelSel.value === 'laion' ? x.aes : null);
+    showImage(x.path, sc ?? null, isBase ? '元の写真に戻りました' : `似た写真 ${(x.date || '').slice(0, 10)}（保存・投稿ページへ・いまいちはこの写真に効きます）`, false, true);
+    if (sc == null) clearScore();
+    document.querySelectorAll('#sim-list button').forEach(o => o.classList.toggle('cur', o === b));
+  });
+  return b;
+}
+$('sim-btn').addEventListener('click', async () => {
+  if (!currentPath) { setStatus('似た写真を探す写真がありません'); return; }
+  if (running) stopBtn.click();   // 評価中なら止める（流れていくと列が消える）
+  const box = $('sim'), note = $('sim-note'), list = $('sim-list');
+  const basePath = simBase ? simBase.path : currentPath;
+  box.classList.add('show'); note.textContent = '似た写真を探しています…'; list.replaceChildren();
+  try {
+    const id = await idOf(basePath);
+    const r = await fetch('/api/lt/similar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, k: 12 }) });
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || r.status);
+    const res = (d.results || []).filter(x => x.id !== id);
+    simBase = { id, path: basePath, score: parseFloat(scoreNum.textContent) || null };
+    if (!res.length) { note.textContent = '似た写真は見つかりませんでした'; return; }
+    note.textContent = '押すとその写真に切り替わります。「元」で戻ります';
+    list.append(simButton({ id, path: basePath }, true), ...res.map(x => simButton(x, false)));
+  } catch (e) { note.textContent = '似た写真を探せませんでした: ' + e.message; }
+});
+
 // ── Keyboard shortcuts ────────────────────────────────────────────────────
 document.addEventListener('keydown', e => {
   if (e.target === folderInput) return;
@@ -950,6 +1066,9 @@ document.addEventListener('keydown', e => {
     case 'u': case 'U': $('undo-btn').click(); break;
     case 'l': case 'L': $('lr-btn').click(); break;
     case 'o': case 'O': $('saved-btn').click(); break;
+    case 'p': case 'P': $('post-btn').click(); break;
+    case 'x': case 'X': $('meh-btn').click(); break;
+    case 'k': case 'K': $('sim-btn').click(); break;
     case 'Enter':       startBtn.click(); break;
     case 'Escape':      stopBtn.click();  break;
   }
