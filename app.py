@@ -34,6 +34,9 @@ from PIL import Image
 
 default_folder_name = Path("default_folder_name.txt").read_text().strip()
 LAST_FOLDER_FILE = Path(__file__).parent / "last_folder.txt"
+# 選んだ写真の置き場。写真の投稿の流れ（D:\\photo\\投稿\\ の 1_アユム候補 → 2_選んだ → 3_投稿済み / 4_見送り）の2段目
+# 前はこのフォルダの中の good だった（2026-12-14 に移した）
+GOOD_FOLDER = r"D:\photo\投稿\2_選んだ"
 
 
 def get_last_folder() -> str:
@@ -518,7 +521,7 @@ def copy_image(image_path: str, created: Optional[list] = None) -> str:
     """選んだ写真を good に保存する。同じ名前の RAW と JPG は両方とも保存する"""
     if not image_path:
         return "画像がありません"
-    good_folder = "good"
+    good_folder = GOOD_FOLDER
     os.makedirs(good_folder, exist_ok=True)
     files = companion_files(image_path)
     copied = [os.path.basename(f) for f in files if _copy_one(f, good_folder, created)]
@@ -593,8 +596,7 @@ def reveal_in_explorer(path: str) -> str:
 
 
 def open_saved_folder() -> str:
-    # copy_image と同じく作業フォルダ基準の good を開く
-    folder = os.path.abspath("good")
+    folder = GOOD_FOLDER
     os.makedirs(folder, exist_ok=True)
     if platform.system() == "Windows":
         subprocess.Popen(["explorer", os.path.normpath(folder)])
