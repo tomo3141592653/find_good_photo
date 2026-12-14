@@ -34,9 +34,9 @@ from PIL import Image
 
 default_folder_name = Path("default_folder_name.txt").read_text().strip()
 LAST_FOLDER_FILE = Path(__file__).parent / "last_folder.txt"
-# 選んだ写真の置き場。写真の投稿の流れ（D:\\photo\\投稿\\ の 1_アユム候補 → 2_選んだ → 3_投稿済み / 4_見送り）の2段目
+# 選んだ写真の置き場。写真の選定の流れ（D:\\photo\\選定\\ の 1_アユム候補 → 2_採用 → 3_投稿済み / 4_見送り）の2段目
 # 前はこのフォルダの中の good だった（2026-12-14 に移した）
-GOOD_FOLDER = r"D:\photo\投稿\2_選んだ"
+GOOD_FOLDER = r"D:\photo\選定\2_採用"
 
 
 def get_last_folder() -> str:
